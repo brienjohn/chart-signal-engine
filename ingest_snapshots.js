@@ -1,6 +1,7 @@
 // 訊號引擎 - 第 1 層：資料進來（ingestion）
 // 從六個來源 repo 抓最新的 CSV，各自轉成統一格式，寫進 Supabase 的 chart_snapshots
 import "dotenv/config";
+import { fetchWithRetry } from "./fetch_with_retry.js";
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -191,7 +192,7 @@ const SOURCES = [
 
 async function listRecentCommits(repo, pathPrefix, perPage = 15) {
   const url = `https://api.github.com/repos/${GITHUB_OWNER}/${repo}/commits?path=${encodeURIComponent(pathPrefix)}&per_page=${perPage}`;
-  const res = await fetch(url, { headers: githubHeaders() });
+  const res = await fetchWithRetry(url, { headers: githubHeaders() });
   if (!res.ok) throw new Error(`列出 ${repo} 最近 commit 失敗：HTTP ${res.status}`);
   return res.json();
 }
@@ -202,7 +203,7 @@ async function getCommitFiles(repo, sha) {
   const cacheKey = `${repo}@${sha}`;
   if (commitFilesCache.has(cacheKey)) return commitFilesCache.get(cacheKey);
   const url = `https://api.github.com/repos/${GITHUB_OWNER}/${repo}/commits/${sha}`;
-  const res = await fetch(url, { headers: githubHeaders() });
+  const res = await fetchWithRetry(url, { headers: githubHeaders() });
   if (!res.ok) throw new Error(`讀取 commit ${sha} 失敗：HTTP ${res.status}`);
   const data = await res.json();
   const files = (data.files || [])
@@ -328,7 +329,7 @@ function parseCsv(text) {
 async function insertSnapshots(rows) {
   if (!rows.length) return;
   const url = `${SUPABASE_URL}/rest/v1/chart_snapshots?on_conflict=source,chart_key,captured_at,artist_name,track_name`;
-  const res = await fetch(url, {
+  const res = await fetchWithRetry(url, {
     method: "POST",
     headers: {
       apikey: SUPABASE_SERVICE_ROLE_KEY,
@@ -353,7 +354,7 @@ async function ingestIradio() {
   let listing;
   try {
     const url = `https://api.github.com/repos/${GITHUB_OWNER}/${repo}/contents/data`;
-    const res = await fetch(url, { headers: githubHeaders() });
+    const res = await fetchWithRetry(url, { headers: githubHeaders() });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     listing = await res.json();
   } catch (e) {
@@ -371,7 +372,7 @@ async function ingestIradio() {
   let allRows = [];
   for (const f of dated) {
     try {
-      const res = await fetch(f.download_url);
+      const res = await fetchWithRetry(f.download_url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       allRows.push(...parseCsv(await res.text()));
     } catch (e) {
@@ -444,7 +445,7 @@ async function main() {
     let sourceRows = [];
     for (const f of files) {
       try {
-        const res = await fetch(f.download_url);
+        const res = await fetchWithRetry(f.download_url);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const text = await res.text();
         const records = parseCsv(text);
